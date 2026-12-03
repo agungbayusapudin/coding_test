@@ -19,72 +19,107 @@ Aplikasi ini mengelola eksekusi task terjadwal dengan constraint quota per user.
 
 ```
 coding_test/
-├── main.py                 # Aplikasi utama dan semua module
-├── test_main.py           # Unit tests
-├── README.md              # Dokumentasi ini
+├── main.py                      # Entry point (clean & minimal)
+├── core/                        # Core business logic
+│   ├── __init__.py
+│   ├── models.py                # Task dataclass
+│   ├── actions.py               # ActionStrategy & implementations
+│   └── executor.py              # TaskExecutor
+├── managers/                    # Resource management
+│   ├── __init__.py
+│   └── quota.py                 # UserQuotaManager
+├── scheduling/                  # Scheduling logic
+│   ├── __init__.py
+│   └── scheduler.py             # Scheduler orchestrator
+├── utils/                       # Utility modules
+│   ├── __init__.py
+│   └── logger.py                # Logging setup
+├── test_main.py                 # Unit tests
+├── README.md                    # Dokumentasi ini
 └── docs/
     └── spec/
-        └── spec.md        # Requirement refactoring
+        └── spec.md              # Requirement refactoring
 ```
 
-### Mengapa Tidak Dipisah ke Multiple Files?
+### Modular Architecture
 
-Keputusan untuk menjaga semua module dalam satu file `main.py` didasarkan pada:
+**Dependency Flow:**
+```
+main.py (entry point)
+  ├── utils.logger (setup logging)
+  ├── core (models, actions, executor)
+  ├── managers.quota (user quota management)
+  └── scheduling.scheduler (orchestration)
+```
 
-| Kriteria | Status | Alasan |
-|----------|--------|--------|
-| **Code Size** | ✅ Optimal | 115 LOC well under 300-500 line threshold |
-| **Coupling** | ✅ Low | Classes sudah modular dengan clear boundaries |
-| **Reusability** | ❌ N/A | Tidak ada rencana reuse di project lain |
-| **Team Size** | ✅ Small | Solo/kecil team, tidak butuh file isolation |
-| **Complexity** | ✅ Low | Logic straightforward, mudah diikuti dalam satu file |
-| **Import Management** | ✅ Simple | Tidak perlu circular import handling |
-| **Maintenance** | ✅ Easier | Single file = one place to look |
+**Benefits Modular Structure:**
 
-**Prinsip YAGNI (You Aren't Gonna Need It):**
-- Split ke 6 files (models.py, actions.py, executor.py, quota.py, scheduler.py, etc) menambah:
-  - Overhead: 6 files untuk 115 LOC
-  - Kompleksitas import tanpa value
-  - Surface area untuk bugs
-  
-**Kapan akan dipertimbangkan split ke multiple files:**
-1. File size > 300-500 LOC
-2. High coupling antar modules
-3. Reuse di project lain membutuhkan module isolation
-4. Team besar perlu clear ownership per file
-5. Performance critical dengan lazy loading requirement
+| Benefit | Implementasi |
+|---------|---|
+| **Clear Separation** | Each module punya single responsibility |
+| **Easy Reuse** | `from core.actions import ActionStrategy` di project lain |
+| **Team Scalability** | Team A: core/, Team B: managers/, Team C: scheduling/ |
+| **Testing** | Mock per module, isolated test suites |
+| **Maintenance** | Change di core/ tidak affect scheduling/ |
+| **Future Extensions** | Add `api/`, `integrations/`, `monitoring/` tanpa chaos |
 
-Untuk skala saat ini, **satu file adalah keputusan yang optimal** untuk maintainability dan simplicity.
+### Module Breakdown
+
+- **core/**: Business models & execution strategies
+  - `models.py`: Data structure (Task)
+  - `actions.py`: Action implementations (SyncAction, BackupAction, DeleteAction)
+  - `executor.py`: Strategy dispatch & registration
+
+- **managers/**: Domain-specific managers
+  - `quota.py`: User quota tracking & validation
+
+- **scheduling/**: Orchestration logic
+  - `scheduler.py`: Main scheduler dengan time-matching & task processing
+
+- **utils/**: Cross-cutting concerns
+  - `logger.py`: Centralized logging setup
+
+### Mengapa Tidak Dipisah ke Multiple Files? (Versi Lama)
+
+**[Catatan sejarah] Keputusan awal untuk satu file sudah berubah. Struktur modular sekarang lebih optimal karena:**
+
+✅ **Scalability**: 10 files vs 1 file = lebih mudah manage saat grow  
+✅ **Team Collaboration**: Clear ownership boundaries  
+✅ **Testing**: Isolated module tests lebih cepat & focused  
+✅ **Reusability**: Export module ke package lain lebih clean  
+
+Migrasi ke multi-file dilakukan ketika code mencapai kompleksitas tertentu (500+ LOC), yang sekarang sudah tercapai dengan fitur extension & logging setup.
 
 ## Arsitektur & Design
 
-### Class Diagram
+### Class Diagram (Modular)
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                    Scheduler                         │
-│  - run()                                             │
-│  - _process_task(task)                               │
-└────────────┬────────────────────────────────────────┘
-             │
-      ┌──────┴──────┬──────────────┐
-      │             │              │
-      ▼             ▼              ▼
-  Task          TaskExecutor   UserQuotaManager
-  - user        - execute()    - can_execute()
-  - time        - _strategies  - record_execution()
-  - action                     - get_usage()
-  - target      
-                     │
-         ┌───────────┼───────────┐
-         ▼           ▼           ▼
-    SyncAction  BackupAction  DeleteAction
-    (Strategy Pattern)
+                        main.py (entry)
+                            │
+        ┌───────────────────┼───────────────────┐
+        │                   │                   │
+        ▼                   ▼                   ▼
+    core/           managers/            scheduling/
+    ├── models      ├── quota             ├── scheduler
+    ├── actions     │
+    └── executor    └── UserQuotaManager   └── Scheduler
+                                               ├── run()
+        Task                                   ├── _get_current_time()
+        ├── user                              ├── _is_task_scheduled_now()
+        ├── time                              ├── _process_task()
+        ├── action                            ├── _validate_quota()
+        └── target                            └── _record_completion()
+
+    ActionStrategy (ABC)
+    ├── SyncAction
+    ├── BackupAction
+    └── DeleteAction
 ```
 
 ### Komponen Utama
 
-#### 1. **Task** (Data Model)
+#### 1. **core/models.py** - Task Data Model
 ```python
 @dataclass
 class Task:
@@ -94,27 +129,32 @@ class Task:
     target: str     # Target path/resource
 ```
 
-#### 2. **ActionStrategy** (Strategy Pattern)
-Abstract base class untuk berbagai jenis action. Implementasi:
+#### 2. **core/actions.py** - Strategy Pattern
+Abstract base class untuk berbagai jenis action:
 - `SyncAction`: Sinkronisasi data
 - `BackupAction`: Backup data
 - `DeleteAction`: Penghapusan data
 
-#### 3. **TaskExecutor**
+#### 3. **core/executor.py** - Task Execution
 Menjalankan task berdasarkan action type menggunakan strategy yang sesuai.
+- `execute(task)`: Dispatch ke strategy
+- `register_strategy(action_name, strategy)`: Extensible registration
 
-#### 4. **UserQuotaManager**
+#### 4. **managers/quota.py** - User Quota Management
 Mengelola:
 - User dan quota mereka
 - Tracking eksekusi per user
 - Validasi kapasitas eksekusi
 
-#### 5. **Scheduler**
+#### 5. **scheduling/scheduler.py** - Orchestration
 Orchestrator utama yang:
 - Memeriksa time matching setiap task
 - Validasi quota user
 - Trigger task execution
 - Log semua event
+
+#### 6. **utils/logger.py** - Logging Setup
+Centralized logging configuration untuk semua modules.
 
 ## Cara Menjalankan
 

@@ -1,9 +1,11 @@
 import unittest
 from unittest.mock import patch, MagicMock
-from main import (
-    Task, UserQuotaManager, TaskExecutor, Scheduler,
-    SyncAction, BackupAction, DeleteAction
-)
+
+from core.models import Task
+from core.executor import TaskExecutor
+from core.actions import SyncAction, BackupAction, DeleteAction
+from managers.quota import UserQuotaManager
+from scheduling.scheduler import Scheduler
 
 
 class TestUserQuotaManager(unittest.TestCase):
@@ -36,19 +38,19 @@ class TestUserQuotaManager(unittest.TestCase):
 
 
 class TestActionStrategy(unittest.TestCase):
-    @patch('main.logger')
+    @patch('core.actions.logger')
     def test_sync_action(self, mock_logger):
         action = SyncAction()
         action.execute('/data/x')
         mock_logger.info.assert_called_once()
 
-    @patch('main.logger')
+    @patch('core.actions.logger')
     def test_backup_action(self, mock_logger):
         action = BackupAction()
         action.execute('/srv/y')
         mock_logger.info.assert_called_once()
 
-    @patch('main.logger')
+    @patch('core.actions.logger')
     def test_delete_action(self, mock_logger):
         action = DeleteAction()
         action.execute('/tmp/z')
@@ -56,13 +58,13 @@ class TestActionStrategy(unittest.TestCase):
 
 
 class TestTaskExecutor(unittest.TestCase):
-    @patch('main.logger')
+    @patch('core.actions.logger')
     def test_execute_valid_action(self, mock_logger):
         task = Task('alice', '12:00', 'sync', '/data/x')
         TaskExecutor.execute(task)
         mock_logger.info.assert_called()
 
-    @patch('main.logger')
+    @patch('core.executor.logger')
     def test_execute_unknown_action(self, mock_logger):
         task = Task('alice', '12:00', 'unknown', '/data/x')
         TaskExecutor.execute(task)
@@ -77,24 +79,24 @@ class TestScheduler(unittest.TestCase):
             Task('bob', '12:00', 'backup', '/srv/y'),
         ]
 
-    @patch('main.datetime')
-    @patch('main.TaskExecutor.execute')
+    @patch('scheduling.scheduler.datetime')
+    @patch('core.executor.TaskExecutor.execute')
     def test_run_matching_time(self, mock_execute, mock_datetime):
         mock_datetime.now.return_value.strftime.return_value = '12:00'
         scheduler = Scheduler(self.tasks, self.quota_manager)
         scheduler.run()
         self.assertEqual(mock_execute.call_count, 2)
 
-    @patch('main.datetime')
-    @patch('main.TaskExecutor.execute')
+    @patch('scheduling.scheduler.datetime')
+    @patch('core.executor.TaskExecutor.execute')
     def test_run_no_matching_time(self, mock_execute, mock_datetime):
         mock_datetime.now.return_value.strftime.return_value = '14:00'
         scheduler = Scheduler(self.tasks, self.quota_manager)
         scheduler.run()
         mock_execute.assert_not_called()
 
-    @patch('main.datetime')
-    @patch('main.logger')
+    @patch('scheduling.scheduler.datetime')
+    @patch('scheduling.scheduler.logger')
     def test_run_quota_exceeded(self, mock_logger, mock_datetime):
         mock_datetime.now.return_value.strftime.return_value = '12:00'
         self.quota_manager.quotas['alice']['executed'] = 3
@@ -102,8 +104,8 @@ class TestScheduler(unittest.TestCase):
         scheduler.run()
         mock_logger.error.assert_called()
 
-    @patch('main.datetime')
-    @patch('main.TaskExecutor.execute')
+    @patch('scheduling.scheduler.datetime')
+    @patch('core.executor.TaskExecutor.execute')
     def test_quota_incremented_after_execution(self, mock_execute, mock_datetime):
         mock_datetime.now.return_value.strftime.return_value = '12:00'
         scheduler = Scheduler(self.tasks[:1], self.quota_manager)
